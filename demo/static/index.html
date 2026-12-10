@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ShowMe-Bench</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="static/style.css">
+</head>
+<body class="view-results">
+<header class="bar">
+  <div class="brand">
+    <span class="mark" aria-hidden="true"></span>
+    <span class="name">ShowMe-Bench</span>
+    <span class="sub">Can a model show you the detail — or know it can't?</span>
+  </div>
+  <nav class="views" role="tablist" aria-label="Views">
+    <button role="tab" type="button" id="tab-results" data-view="results" aria-selected="true" aria-controls="view-results">Results</button>
+    <button role="tab" type="button" id="tab-demo" data-view="demo" aria-selected="false" aria-controls="view-demo">Demo</button>
+  </nav>
+  <div class="bar-actions">
+    <button id="status-btn" class="status" type="button" aria-haspopup="true" aria-expanded="false">
+      <span class="dot" aria-hidden="true"></span><span id="status-text">Starting…</span>
+    </button>
+    <button id="about-btn" class="icon-btn" type="button" aria-label="About this demo" title="About"></button>
+    <button id="present-btn" class="icon-btn" type="button" aria-label="Presentation mode" aria-pressed="false" title="Presentation mode"></button>
+  </div>
+</header>
+
+<div id="status-pop" class="popover hidden" role="dialog" aria-label="Models">
+  <h3>Models</h3>
+  <ul id="status-models" class="status-models"></ul>
+  <div class="pop-row" id="spend-row"></div>
+  <details class="colab hidden" id="colab-form">
+    <summary>Connect Colab GPU</summary>
+    <label>Tunnel URL<input id="colab-url" type="url" placeholder="https://….trycloudflare.com"></label>
+    <label>Token<input id="colab-token" type="password" autocomplete="off"></label>
+    <button id="colab-btn" type="button" class="btn">Connect</button>
+    <p class="muted small" id="colab-msg"></p>
+  </details>
+</div>
+
+<main class="results-view" id="view-results" role="tabpanel" aria-labelledby="tab-results">
+  <div class="res-wrap">
+    <div class="res-head">
+      <h1 id="res-title">Results on the test set</h1>
+      <p class="res-sub" id="res-sub"></p>
+    </div>
+    <p class="error hidden" id="res-error" role="alert"></p>
+    <section class="tiles" id="res-findings" aria-label="Key findings"></section>
+    <section class="card res-sec" id="res-table"></section>
+    <section class="card res-sec" id="res-two"></section>
+    <footer class="res-foot" id="res-foot"></footer>
+  </div>
+</main>
+
+<div class="layout hidden" id="view-demo" role="tabpanel" aria-labelledby="tab-demo">
+  <p class="offline-line hidden" id="offline" role="status">The live demo is offline right now; the results are final.</p>
+  <aside class="rail" aria-label="Choose photos">
+    <div class="seg" role="tablist">
+      <button role="tab" data-tab="products" class="on" type="button">Examples</button>
+      <button role="tab" data-tab="upload" type="button">Upload</button>
+      <button role="tab" data-tab="runs" type="button">Saved</button>
+    </div>
+
+    <section class="panel" data-panel="products">
+      <ul class="list examples" id="example-list"></ul>
+    </section>
+
+    <section class="panel hidden" data-panel="upload">
+      <label class="drop" id="drop">
+        <input type="file" id="file-input" accept="image/jpeg,image/png,image/webp" multiple>
+        <span class="drop-icon" aria-hidden="true"></span>
+        <span class="drop-title">Drop photos here</span>
+        <span class="muted small" id="drop-limits">Up to 8 photos of one product</span>
+      </label>
+      <p class="muted small hidden" id="upload-check"></p>
+      <ul class="upload-msgs" id="upload-msgs"></ul>
+      <button id="use-uploads" type="button" class="btn primary wide hidden">Use these photos</button>
+    </section>
+
+    <section class="panel hidden" data-panel="runs">
+      <ul class="list" id="run-list"></ul>
+    </section>
+  </aside>
+
+  <section class="main" id="demo-main">
+    <p class="intro-line" id="intro">Pick an example and press Run. Each model must answer <span id="answer-types"></span></p>
+
+    <section class="empty" id="empty">
+      <div class="empty-art" aria-hidden="true"></div>
+      <h1>Pick an example or upload photos</h1>
+    </section>
+
+    <section class="hidden" id="workspace">
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 id="gallery-title"></h2>
+            <p class="muted small" id="gallery-sub"></p>
+          </div>
+        </div>
+        <div class="gallery" id="gallery"></div>
+      </div>
+
+      <div class="card ask">
+        <label class="ask-label" for="request">Request</label>
+        <div class="ask-row">
+          <textarea id="request" rows="2" maxlength="400"
+                    placeholder="Show me the stitching along the top edge of the back pocket"></textarea>
+          <button id="run-btn" class="btn primary" type="button" disabled>Run</button>
+        </div>
+        <div class="controls">
+          <span class="ctl-label" id="models-label">Models</span>
+          <div class="pills" id="model-list" role="group" aria-labelledby="models-label"></div>
+          <details class="menu right" id="options">
+            <summary>Options</summary>
+            <div class="menu-list form">
+              <label>Product name (used in the prompt)<input id="noun" type="text" maxlength="60" placeholder="the jeans"></label>
+              <label>What the box should cover
+                <select id="scope">
+                  <option value="whole">The whole part</option>
+                  <option value="whole named line">The whole line (hem, seam, stitching)</option>
+                </select>
+              </label>
+              <label class="check"><input type="checkbox" id="critic" checked> Claude Opus 5.5 labels uploaded photos (blind) and comments</label>
+            </div>
+          </details>
+        </div>
+        <p class="note" id="cost-line"></p>
+        <p class="error hidden" id="ask-error" role="alert"></p>
+      </div>
+
+      <div class="card results hidden" id="result-card" aria-live="polite">
+        <div class="summary" id="summary"></div>
+        <p class="overall" id="overall"></p>
+        <div class="legend" id="legend" aria-label="Show or hide boxes"></div>
+        <div class="result-photos" id="result-photos"></div>
+        <div class="answers" id="answers"></div>
+      </div>
+    </section>
+  </section>
+</div>
+
+<dialog id="about" aria-labelledby="about-title">
+  <form method="dialog"><button class="icon-btn close" aria-label="Close" value="close"></button></form>
+  <h2 id="about-title">What ShowMe-Bench tests</h2>
+  <p>A shopper asks to see a detail of a product. Given the product's photos, a model must give one of three answers:</p>
+  <div class="outcomes">
+    <div><b>Show it</b><span>Pick the photo that shows the detail fully and closely enough, and box it.</span></div>
+    <div><b>Not visible</b><span>No photo shows the part at all.</span></div>
+    <div><b>Insufficient detail</b><span>The part is visible, but no photo shows it fully or closely enough.</span></div>
+  </div>
+  <p>Answers are graded by the benchmark's own scorer against the right answer: our labels for the examples, or
+    Claude Opus 5.5's blind labels for uploaded photos (Claude Opus 5.5 is also a contestant). Full details: the report.</p>
+  <p class="muted small" id="about-fine"></p>
+</dialog>
+
+<script src="config.js"></script>
+<script src="static/app.js"></script>
+<script src="static/results.js"></script>
+</body>
+</html>

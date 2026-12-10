@@ -1,0 +1,17 @@
+# Everything the demo writes: dev labels export, uploads, saved runs, hash tables, spend ledger, Colab pack,
+# Python bytecode, the live flag (local only; never committed)
+demo/.cache/
+.cache/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# never commit keys or photos
+*.key
+key_file_path
+.env
+*.jpg
+*.jpeg
+*.png
+*.webp

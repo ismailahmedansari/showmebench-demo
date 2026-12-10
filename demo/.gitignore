@@ -1,0 +1,3 @@
+# Demo cache: dev labels export, uploads, saved runs, hash tables, spend ledger, Colab pack, bytecode, live flag
+# (local only; never committed)
+.cache/
