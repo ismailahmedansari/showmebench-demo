@@ -156,8 +156,14 @@ def build(display, ledger=None):
                 ". The other rows are exploratory."])
         two_rows.append(dict(key=k, name=name[k], one=n(f"ts.{k}.g1"), two=n(f"ts.{k}.g2"), gain=ci(f"ts.{k}.gd"),
                              test=test, note=None))
-    two_rows += [dict(key=k, name=name[k], one=n(f"api.{k}.g50", descriptive=True), two=None, gain=None, test=None,
-                      note="API · two-step not run") for k in API]
+    for k in API:     # the Claude two-step runs were added after the main results (descriptive)
+        if f"apx.{k}.g2" in L.entries:
+            two_rows.append(dict(key=k, name=name[k], one=n(f"api.{k}.g50", descriptive=True),
+                                 two=n(f"apx.{k}.g2", descriptive=True), gain=ci(f"apx.{k}.gd", descriptive=True),
+                                 test=None, note="API · added after the main results"))
+        else:
+            two_rows.append(dict(key=k, name=name[k], one=n(f"api.{k}.g50", descriptive=True), two=None, gain=None,
+                                 test=None, note="API · two-step not run"))
     two_rows.append(dict(key=CONTROL, name=f"{name[CONTROL]} (control)", one=n(f"g50.{CONTROL}"), two=None, gain=None,
                          test=None, note="not run two-step"))
     two_rows.sort(key=lambda r: -r["one"]["value"])

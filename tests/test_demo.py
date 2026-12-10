@@ -653,7 +653,9 @@ def test_results_numbers_are_the_ledgers_formatted_values_as_the_report_cites_th
     assert all((r["tag"] == "API") == (r["key"] in RES.API) for r in res["rows"])
     api = {c["id"] for r in res["rows"] if r["tag"] for c in RES.cells(r)}
     assert api and all(led[i].get("role") == "descriptive" and i.startswith("api.") for i in api)
-    assert all(led[c["id"]].get("role") is None for c in cells if c["id"] not in api)
+    claude = lambda i: i.startswith(("api.", "apx."))          # noqa: E731 - base Claude runs and the later extension
+    assert all(led[c["id"]].get("role") is None for c in cells if c["id"] not in api and not claude(c["id"]))
+    assert all(led[c["id"]].get("role") == "descriptive" for c in cells if claude(c["id"]))
     for r in res["rows"]:
         k = r["key"]
         if r["tag"]:
@@ -686,10 +688,11 @@ def test_results_numbers_are_the_ledgers_formatted_values_as_the_report_cites_th
     assert {r["key"] for r in two} == set(RES.OPEN + RES.API)
     one = [r["one"]["value"] for r in two]
     assert one == sorted(one, reverse=True) and [r["key"] for r in two][:2] == ["claude_opus55", "claude_sonnet55"]
-    assert {r["key"] for r in two if r["two"]} == set(RES.TWO_STEP)
+    assert {r["key"] for r in two if r["two"]} == set(RES.TWO_STEP) | {k for k in RES.API if f"apx.{k}.g2" in led}
     notes = {r["key"]: r["note"] for r in two if not r["two"]}
-    assert notes == {"claude_opus55": "API · two-step not run", "claude_sonnet55": "API · two-step not run",
-                     "qwen2vl7b": "not run two-step"}
+    want = {k: "API · two-step not run" for k in RES.API if f"apx.{k}.g2" not in led}
+    assert notes == {**want, "qwen2vl7b": "not run two-step"}
+    assert all(r["note"] == "API · added after the main results" for r in two if r["key"] in RES.API and r["two"])
     assert two[-1]["key"] == "qwen2vl7b" and two[-1]["name"] == "Qwen2-VL-7B (control)"
     assert [r["one"]["id"] for r in two if r["key"] in RES.API] == ["api.claude_opus55.g50", "api.claude_sonnet55.g50"]
     assert [x if isinstance(x, str) else x["text"] for c in res["two_step"]["columns"] for x in c] == \
