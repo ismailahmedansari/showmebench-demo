@@ -374,11 +374,21 @@ class Demo:
             c = WorkerClient(url, token)
             h = c.health()
             self.colab, self.colab_models = c, [m for m in h.get("models", []) if m in OPEN_KEYS]
-            self.colab_info = dict(url=url, device=h.get("device"), engine=h.get("engine"))
+            self.colab_info = dict(url=url, device=h.get("device"), engine=h.get("engine"), gpu=h.get("gpu"),
+                                   attention=h.get("attention", "exact"))
             self.colab_error = None
         except Exception as e:  # noqa: BLE001
             self.colab_error = f"{type(e).__name__}: {e}"
         return self.colab_state()
+
+    def colab_why(self):
+        """The GPU worker is the benchmark runtime only on an A100 with the frozen (exact) attention."""
+        info = getattr(self, "colab_info", None) or {}
+        gpu, exact = info.get("gpu") or "", info.get("attention", "exact") == "exact"
+        if exact and (not gpu or "A100" in gpu):
+            return "GPU worker (benchmark runtime)"
+        name = gpu.replace("NVIDIA ", "") or "GPU"
+        return f"GPU worker ({name}{', memory-saving attention' if not exact else ''}; not the benchmark runtime)"
 
     def colab_state(self):
         return dict(connected=self.colab is not None, models=self.colab_models, error=self.colab_error,
@@ -393,7 +403,7 @@ class Demo:
             fmt = MREG.MODELS[k]["fmt"]
             if self.colab and k in self.colab_models:
                 out.append(dict(key=k, display=MREG.DISPLAY[k], host="colab", fmt=fmt, available=True,
-                                why="GPU worker (benchmark runtime)"))
+                                why=self.colab_why()))
             elif k in ("qwen3vl4b",) and self.local.state in ("ready", "starting"):
                 out.append(dict(key=k, display=MREG.DISPLAY[k], host="mac", fmt=fmt, available=self.local.state == "ready",
                                 why="This Mac (not the benchmark's GPU runtime)" if self.local.state == "ready"

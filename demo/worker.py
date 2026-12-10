@@ -7,6 +7,11 @@ Two engines, one protocol:
                  (max 128 new tokens, no sampling). A different runtime from the A100: answers can differ.
   --engine cuda  Colab A100: the benchmark's own GPU adapter (run_matrix.HFAdapter) unchanged, models loaded one at a
                  time and kept while memory allows (least recently used evicted first).
+                 --attention memory-saving: for GPUs smaller than the A100 (an L4 has 23 GB). The benchmark's frozen
+                 attention (MATH SDPA) builds the full attention matrix, about 5 GB per step for a six-photo gallery at
+                 1 MP, which does not fit next to an 8B model there. This option runs the same exact attention through
+                 PyTorch's FLASH / EFFICIENT kernels (computed in blocks, same result up to float rounding). Not the
+                 benchmark runtime: /health and every answer's meta say so.
 No frozen file is modified: everything here is a caller of tools/infer.
 
 Protocol (every request needs "Authorization: Bearer <token>"):
@@ -25,6 +30,7 @@ The benchmark's code is found by bench.py (SHOWME_BENCH, a sibling checkout, or 
 """
 import argparse
 import base64
+import contextlib
 import gc
 import hashlib
 import hmac
@@ -49,6 +55,24 @@ CAP = 1_000_000                   # the frozen 1 MP per-photo cap for every mode
 MAC_MODELS = ("qwen3vl4b",)       # what fits in 16 GB unified memory in bf16 (the 7-8B models need ~16-17 GB)
 WEIGHTS_GIB = {"qwen3vl4b": 9, "qwen3vl8b": 17, "migician": 16, "internvl35_8b": 17, "qwen2vl7b": 16}
 HEADROOM_GIB = 22                 # activation peak at 1 MP, 8 photos (log/CAP_STRESS.md: peaks 22-35 GiB incl. weights)
+ATTENTION = ("exact", "memory-saving")   # exact: the benchmark's frozen MATH SDPA; memory-saving: FLASH / EFFICIENT
+
+
+@contextlib.contextmanager
+def memory_saving_attention():
+    """Run HFAdapter.generate with FLASH / EFFICIENT SDPA instead of its frozen MATH backend. HFAdapter imports
+    torch.nn.attention.sdpa_kernel at call time, so swapping that attribute for one call changes only the kernel
+    choice; jobs run one at a time, so no other call sees it."""
+    import torch.nn.attention as A
+    orig = A.sdpa_kernel
+
+    def kernel(_backends, *a, **kw):
+        return orig([A.SDPBackend.FLASH_ATTENTION, A.SDPBackend.EFFICIENT_ATTENTION], *a, **kw)
+    A.sdpa_kernel = kernel
+    try:
+        yield
+    finally:
+        A.sdpa_kernel = orig
 
 
 class PhotoError(Exception):
@@ -161,10 +185,13 @@ class MPSEngine:
 class CUDAEngine:
     device = "cuda"
 
-    def __init__(self, out, images):
+    def __init__(self, out, images, attention="exact"):
         import run_matrix as RM
+        import torch
         self.RM, self.out, self.images = RM, Path(out), Path(images)
         self.loaded, self.used = {}, {}
+        self.attention = attention
+        self.gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
 
     def models(self):
         return list(MREG.KEYS)
@@ -209,10 +236,15 @@ class CUDAEngine:
         item = dict(variant_id=f"demo_{uuid.uuid4().hex[:12]}", files=[str(p) for p, _ in paths],
                     image_hashes=[s for _, s in paths], sizes=None)
         t0 = time.perf_counter()
-        res = ad.generate(item, prompt, "one_step")
+        with (memory_saving_attention() if self.attention == "memory-saving" else contextlib.nullcontext()):
+            res = ad.generate(item, prompt, "one_step")
         meta = {k: res["meta"].get(k) for k in ("input_tokens", "output_tokens", "generation_s", "gpu",
                                                   "resolution_audit", "max_pixels", "sdpa_backend")}
-        meta.update(end_to_end_s=round(time.perf_counter() - t0, 2), runtime="HFAdapter (benchmark GPU path)")
+        runtime = "HFAdapter (benchmark GPU path)"
+        if self.attention == "memory-saving":
+            meta["sdpa_backend"] = "FLASH/EFFICIENT (memory-saving)"
+            runtime += ", memory-saving attention: not the benchmark runtime"
+        meta.update(end_to_end_s=round(time.perf_counter() - t0, 2), runtime=runtime)
         return res["raw"], meta
 
 
@@ -286,6 +318,8 @@ def make_handler(engine, token, images, tmp, lock, jobs):
                 return
             if self.path == "/health":
                 return self._send(200, dict(engine=type(engine).__name__, device=engine.device,
+                                            gpu=getattr(engine, "gpu", None),
+                                            attention=getattr(engine, "attention", "exact"),
                                             models=engine.models(), loaded=list(engine.loaded),
                                             busy=jobs.busy, queued=jobs.queued()))
             if self.path.startswith("/job/"):
@@ -335,6 +369,9 @@ def main(argv=None):
     ap.add_argument("--token", default=os.environ.get("SHOWME_WORKER_TOKEN"))
     ap.add_argument("--out", default=None)
     ap.add_argument("--parent-pid", type=int, default=None, help="exit when this process (the demo server) is gone")
+    ap.add_argument("--attention", choices=ATTENTION, default="exact",
+                    help="cuda engine: exact = the benchmark's MATH SDPA; memory-saving = FLASH/EFFICIENT for GPUs "
+                         "smaller than the A100 (not the benchmark runtime)")
     a = ap.parse_args(argv)
     if a.parent_pid:
         threading.Thread(target=_watch_parent, args=(a.parent_pid,), daemon=True).start()
@@ -342,10 +379,13 @@ def main(argv=None):
         ap.error("--token (or SHOWME_WORKER_TOKEN) is required")
     out = Path(a.out or tempfile.mkdtemp(prefix="showme_worker_"))
     tmp = tempfile.mkdtemp(prefix="showme_uploads_")
-    engine = MPSEngine(out) if a.engine == "mps" else CUDAEngine(out, a.images)
+    if a.attention != "exact" and a.engine != "cuda":
+        ap.error("--attention memory-saving applies to the cuda engine only")
+    engine = MPSEngine(out) if a.engine == "mps" else CUDAEngine(out, a.images, a.attention)
     lock = threading.Lock()
     srv = ThreadingHTTPServer((a.host, a.port), make_handler(engine, a.token, a.images, tmp, lock, Jobs(engine, lock)))
-    print(f"worker ready on {a.host}:{a.port} engine={a.engine} models={engine.models()}", flush=True)
+    print(f"worker ready on {a.host}:{a.port} engine={a.engine} attention={a.attention} models={engine.models()}",
+          flush=True)
     srv.serve_forever()
 
 

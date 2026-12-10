@@ -177,8 +177,8 @@ function renderModels() {
     "aria-pressed": S.picked.has(m.key) ? "true" : "false", title: `${m.display} · ${WHERE[m.host] || ""}`,
     onclick: () => { if (S.picked.has(m.key)) S.picked.delete(m.key); else S.picked.add(m.key); renderModels(); scheduleEstimate(); } },
   swatch("sw", colour(m.key)), m.display)),
-  offline ? h("button", { type: "button", class: "pill ghost", title: "Models that are offline right now",
-    onclick: (e) => { e.stopPropagation(); $("#status-btn").click(); }, text: `+${offline} offline` }) : null);
+  ...(offline ? [h("button", { type: "button", class: "pill ghost", title: "Models that are offline right now",
+    onclick: (e) => { e.stopPropagation(); $("#status-btn").click(); }, text: `+${offline} offline` })] : []));
 }
 const selectedModels = () => (S.status ? S.status.models.filter((m) => m.available && S.picked && S.picked.has(m.key)).map((m) => m.key) : []);
 
