@@ -159,19 +159,24 @@ you present. The live part is **off** until you switch it on.
 4. Export the static site into `docs/` (published by GitHub Pages), then commit and push it:
 
    ```bash
-   "$SHOWME_BENCH/.venv/bin/python" -I demo/server.py export-static docs --api https://<random>.trycloudflare.com
+   "$SHOWME_BENCH/.venv/bin/python" -I demo/server.py export-static docs --api https://<random>.trycloudflare.com --saved
    ```
 
    The folder holds `index.html` (with a Content-Security-Policy allowing `'self'` and `https://*.trycloudflare.com`),
    `static/` (page scripts and styles), `results.json` (exactly the `/api/results` payload, so Results works with no
    server), `config.js` (`window.SHOWME_API`, the live server's URL) and an empty `.nojekyll` (GitHub Pages serves the
    files as they are). Without `--api` the page has no live server
-   and the Demo view says "The live demo is offline right now; the results are final." It holds no photos, keys,
-   local paths or cache files. Because the tunnel URL changes on every start, re-export (or edit `config.js`) and
-   push after opening the tunnel.
+   and the Demo view says "The live demo is offline right now; the results are final." `--saved` also writes
+   `saved/`: the finished runs on the curated examples from the Saved runs (never an upload; a run is left out if any
+   photo of its product is not a catalog dev photo or is a test photo), as `saved/index.json` (list, examples,
+   products), `saved/run/<id>.json` (as `GET /api/run` sends them) and `saved/photos/<sha256>.jpg` (the five
+   examples' photos). While the live demo is offline the page then shows only the Saved list and opens those runs
+   from the site; without `--saved` an existing `saved/` is left as it is. The export holds no keys, local paths or
+   cache files, and no photo other than those example photos. Because the tunnel URL changes on every start,
+   re-export (or edit `config.js`) and push after opening the tunnel.
 
-5. After the talk: `live off`, stop the tunnel (Ctrl-C), stop the server, then run `export-static docs` without
-   `--api` and push, so the site no longer points at the old tunnel.
+5. After the talk: `live off`, stop the tunnel (Ctrl-C), stop the server, then run `export-static docs --saved`
+   without `--api` and push, so the site no longer points at the old tunnel and still opens the saved runs.
 
 Public mode also: refuses `POST /api/colab`; limits uploads to 8 photos of at most 10 MB each, keeps them apart from
 local uploads (`uploads_public/`), caps them at 500 MB in total and deletes them after 24 h; runs at most 2 runs at
@@ -189,9 +194,9 @@ runs saved before it started plus the visitor's own runs, so no visitor sees ano
   really show it.
 - The presentation-mode button (top right) enlarges the text and keeps the example list in a narrower side panel;
   press it again to leave.
-- DeepFashion photos may be shown on screen; never put them in slides or files that leave your computer (terms: no
-  redistribution). Note that public mode serves the five examples' photos through the tunnel while the live part is
-  on. Your own uploaded photos are fine.
+- DeepFashion photos fall under the dataset's terms (non-commercial research use). The published site holds the five
+  examples' photos (`docs/saved/photos`) for the saved runs; public mode also serves them through the tunnel while
+  the live part is on. Your own uploaded photos are fine.
 - The demo uses example products only; test photos never reach a model or the page.
 
 ## Safety rules built in

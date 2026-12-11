@@ -237,6 +237,13 @@ body.view-results #status-btn, body.view-results #about-btn { display: none; }
   font-size: 16px; padding: 0 16px; }
 body.offline .rail, body.offline #demo-main, body.offline #status-btn { display: none; }
 body.offline .layout { grid-template-columns: 1fr; min-height: auto; }
+/* offline, but the static site holds saved runs: a thin line on top, only the Saved list, nothing that runs a model */
+body.saved-only .offline-line { margin: 0; max-width: none; text-align: left; font-size: 14px; padding: 10px 16px;
+  border-bottom: 1px solid var(--line); background: var(--surface); }
+body.saved-only .layout { grid-template-rows: auto 1fr; }
+body.saved-only #status-btn, body.saved-only #intro, body.saved-only #run-btn, body.saved-only .controls,
+body.saved-only #cost-line, body.saved-only .ph .eye, body.saved-only .seg button:not([data-tab="runs"]) { display: none; }
+body.saved-only .seg { grid-template-columns: 1fr; }
 
 /* ------------------------------------------------------------------ live demo: intro line, examples, answers, key */
 .intro-line { margin: 0 0 14px; color: var(--ink-2); font-size: 14.5px; line-height: 1.9; }

@@ -5,7 +5,7 @@ drawn on the photos, the verdicts and the best model; plus the Results view (the
                                           [--colab-url URL --colab-token T] [--no-local-worker] [--fake]
                                           [--public [--allow-host PATTERN] [--allow-origin ORIGIN]]
   SHOWME_BENCH=<checkout> python -I demo/server.py live on|off|status [--cache DIR]
-  SHOWME_BENCH=<checkout> python -I demo/server.py export-static OUTDIR [--api URL]
+  SHOWME_BENCH=<checkout> python -I demo/server.py export-static OUTDIR [--api URL] [--saved]
 
 python: the ShowMe-Bench checkout's environment (it has the benchmark's dependencies). The checkout is found by
 bench.py and only read; everything the demo writes goes under demo/.cache.
@@ -44,6 +44,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
@@ -132,6 +133,17 @@ def results_payload():
 
 def now():
     return time.strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def run_row(r):
+    """One line of the Saved list (the live server and the static site's saved runs use the same shape)."""
+    return dict(id=r["id"], created=r["created"], status=r["status"], request=r["input"]["request"],
+                noun=r["input"]["noun"], product_id=r["input"].get("product_id"),
+                cover=r["input"]["photos"][0]["sha256"], n_photos=len(r["input"]["photos"]),
+                models=[c["display"] for c in r["contestants"].values()],
+                best=[r["contestants"][k]["display"] for k in r.get("best") or [] if k in r["contestants"]],
+                best_is_correct=bool(r.get("best_is_correct")),
+                reference=(r.get("reference") or {}).get("kind"), cost_usd=r.get("cost_usd", 0))
 
 
 def visitor_view(run):
@@ -736,12 +748,7 @@ class Demo:
                 continue
             if self.public and f.stem not in set(mine) and r["input"].get("source") != "dev":
                 continue
-            out.append(dict(id=r["id"], created=r["created"], status=r["status"], request=r["input"]["request"],
-                            noun=r["input"]["noun"], product_id=r["input"].get("product_id"),
-                            cover=r["input"]["photos"][0]["sha256"], n_photos=len(r["input"]["photos"]),
-                            best=[r["contestants"][k]["display"] for k in r.get("best") or [] if k in r["contestants"]],
-                            best_is_correct=bool(r.get("best_is_correct")),
-                            reference=(r.get("reference") or {}).get("kind"), cost_usd=r.get("cost_usd", 0)))
+            out.append(run_row(r))
         return out
 
     def run(self, rid):
@@ -957,7 +964,9 @@ def make_handler(demo, port, gate=None):
 
 # ---------------------------------------------------------------------------------------------- static export
 
-EXPORT_NAMES = ("index.html", "config.js", "results.json", "static", ".nojekyll")
+EXPORT_NAMES = ("index.html", "config.js", "results.json", "static", ".nojekyll", "saved")
+RUN_ID = re.compile(r"[0-9]{8}-[0-9]{6}-[0-9a-f]{6}")
+SAVED_FILES = re.compile(r"index\.json|run/[0-9]{8}-[0-9]{6}-[0-9a-f]{6}\.json|photos/[0-9a-f]{64}\.jpg")
 TUNNEL_ORIGINS = "https://*.trycloudflare.com"
 
 
@@ -982,11 +991,50 @@ def export_csp(api=""):
             "object-src 'none'; base-uri 'none'")
 
 
-def export_static(out, api=""):
+def saved_bundle(cat, runs_dir):
+    """The saved runs the static site opens with no live server: {rel path: bytes} under saved/.
+
+    Only finished runs on a curated example (source "dev", product in cat.listing()) are taken, never an upload; every
+    photo of each product shown must be a catalog dev photo and not a test photo, else the run is left out. Files:
+    saved/index.json (the Saved list rows, the curated examples as GET /api/examples lists them, and each product's
+    id, category, noun and photos), saved/run/<id>.json (each run as GET /api/run sends it) and saved/photos/<sha>.jpg
+    (the example photos, the same bytes GET /photo/<sha> serves)."""
+    examples = cat.listing()
+    allowed = {e["product_id"] for e in examples}
+    rows, files, products = [], {}, {}
+    for f in sorted(Path(runs_dir).glob("*.json"), reverse=True):
+        try:
+            r = json.loads(f.read_text())
+        except ValueError:
+            continue
+        inp = r.get("input") or {}
+        pid = inp.get("product_id")
+        if r.get("status") != "done" or inp.get("source") != "dev" or pid not in allowed \
+                or not RUN_ID.fullmatch(str(r.get("id"))) or f.stem != r["id"]:
+            continue
+        p = cat.products[pid]
+        shas = [x["sha256"] for x in p["photos"]]
+        used = [x["sha256"] for x in inp["photos"]] + list(inp.get("hidden") or [])
+        if any(s not in cat.photos or s in cat.test_hashes for s in shas) or not set(used) <= set(shas):
+            continue
+        products[pid] = dict(id=pid, category=p["category"], noun=p["noun"],
+                             photos=[dict(sha256=x["sha256"], wh=list(x["wh"])) for x in p["photos"]])
+        rows.append(run_row(r))
+        files[f"run/{r['id']}.json"] = json.dumps(visitor_view(r)).encode()
+    for p in products.values():
+        for x in p["photos"]:
+            files[f"photos/{x['sha256']}.jpg"] = Path(cat.photos[x["sha256"]]["file"]).read_bytes()
+    files["index.json"] = json.dumps(dict(runs=rows, examples=examples, products=products)).encode()
+    return {f"saved/{k}": v for k, v in files.items()}
+
+
+def export_static(out, api="", saved=None):
     """Write the page as a static site (GitHub Pages): index.html (with a meta CSP), static/*, results.json (the exact
     /api/results payload, so the Results view needs no server), config.js (the live server's URL, or "" for none) and
     an empty .nojekyll (GitHub Pages serves the files as they are).
-    No photo, key, path or cache file is written. Returns the files written, relative to out."""
+    saved: None writes no photo and leaves any saved/ folder as it is; (catalog, runs dir) replaces saved/ with
+    saved_bundle() (the example runs and their example photos, so Saved opens while the live demo is offline).
+    No key, path or cache file is written. Returns the files written, relative to out."""
     api = api_origin(api)
     out = Path(out).expanduser().resolve()
     if out.exists():
@@ -995,6 +1043,10 @@ def export_static(out, api=""):
             raise ValueError(f"{out} holds other files ({', '.join(extra[:5])}); export into a new or empty folder")
         old = out / "static"
         if old.exists() and any(p.name not in STATIC_FILES for p in old.iterdir()):
+            raise ValueError(f"{old} holds other files; export into a new or empty folder")
+        old = out / "saved"
+        if saved is not None and old.exists() and any(
+                f.is_file() and not SAVED_FILES.fullmatch(f.relative_to(old).as_posix()) for f in old.rglob("*")):
             raise ValueError(f"{old} holds other files; export into a new or empty folder")
     payload = json.dumps(results_payload()).encode()          # exactly what GET /api/results sends
     html = (STATIC / "index.html").read_text()
@@ -1007,6 +1059,10 @@ def export_static(out, api=""):
     for name in STATIC_FILES:
         if name != "index.html":
             files[f"static/{name}"] = (STATIC / name).read_bytes()
+    if saved is not None:
+        files.update(saved_bundle(*saved))
+        if (out / "saved").exists():
+            shutil.rmtree(out / "saved")      # checked above: it holds only files an earlier --saved export wrote
     for rel, data in files.items():
         f = out / rel
         f.parent.mkdir(parents=True, exist_ok=True)
@@ -1037,12 +1093,18 @@ def export_main(argv):
     ap.add_argument("outdir")
     ap.add_argument("--api", default="", help="the live server's public URL, e.g. https://name.trycloudflare.com "
                                               "(default: none, the page says the live demo is offline)")
+    ap.add_argument("--saved", action="store_true", help="also write saved/: the finished example runs in the "
+                    "demo's Saved runs and their example photos, so they open while the live demo is offline")
     a = ap.parse_args(argv)
     try:
-        files = export_static(a.outdir, a.api)
+        saved = (CAT.Catalog(gold_dir=CAT.build_gold(CAT.CACHE / "s2dev")), CAT.CACHE / "runs") if a.saved else None
+        files = export_static(a.outdir, a.api, saved)
     except (ValueError, RES.ResultsError) as e:
         ap.error(str(e))
-    print(f"wrote {len(files)} files to {Path(a.outdir).expanduser().resolve()}: {', '.join(files)}")
+    shown = [f for f in files if not f.startswith("saved/")]
+    n_saved = len(files) - len(shown)
+    print(f"wrote {len(files)} files to {Path(a.outdir).expanduser().resolve()}: {', '.join(shown)}"
+          + (f" and {n_saved} under saved/" if n_saved else ""))
     return 0
 
 

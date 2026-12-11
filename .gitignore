@@ -15,3 +15,5 @@ key_file_path
 *.jpeg
 *.png
 *.webp
+# except the five curated examples' photos of the saved runs on the site (export-static --saved)
+!docs/saved/photos/*.jpg

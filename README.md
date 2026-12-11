@@ -9,13 +9,13 @@ vision-language model can show a requested product detail across a gallery of ph
   findings. Every number is taken from the benchmark's number ledger, exactly as the report prints it.
 - **Demo**: pick an example (or upload photos), type a request, run the models and see each answer boxed on the
   photos and graded by the benchmark's scorer. The live demo works only while its server is on; otherwise the page
-  says so and the results stay available.
+  says so and still opens the saved example runs (**Saved**), and the results stay available.
 
 ## Layout
 
 | Folder | What it holds |
 |---|---|
-| `docs/` | the published site (GitHub Pages): the page, its scripts and `results.json`; numbers only, no photos |
+| `docs/` | the published site (GitHub Pages): the page, its scripts, `results.json` and `saved/` (the saved example runs with their example photos) |
 | `demo/` | the server, the page sources, the model worker, the Colab worker notebook ([details](demo/README.md)) |
 | `tests/` | the demo's tests |
 
@@ -53,7 +53,7 @@ $PY -I demo/server.py --public --allow-origin https://ismailahmedansari.github.i
 cloudflared tunnel --url http://127.0.0.1:8801
 
 # 3. point the site at the tunnel, then commit and push docs/
-$PY -I demo/server.py export-static docs --api https://<random>.trycloudflare.com
+$PY -I demo/server.py export-static docs --api https://<random>.trycloudflare.com --saved
 git add docs && git commit -m "Point the site at the live demo" && git push
 
 # 4. switch the live demo on
@@ -61,7 +61,7 @@ $PY -I demo/server.py live on
 
 # 5. afterwards: switch it off, stop the tunnel and the server (Ctrl-C), and put the site back to offline
 $PY -I demo/server.py live off
-$PY -I demo/server.py export-static docs
+$PY -I demo/server.py export-static docs --saved
 git add docs && git commit -m "Live demo off" && git push
 ```
 
@@ -71,7 +71,8 @@ after 24 h), runs at most two runs at once and keeps the spending cap for Claude
 
 ## Licence and photos
 
-The code is licensed under Apache-2.0 ([LICENSE](LICENSE)). The product photos come from DeepFashion In-shop and are
-not part of this repository or the site in `docs/`: only the live server shows them, from your local copy, and they
-fall under the dataset's own terms (non-commercial research use, no redistribution). Check those terms before you
-switch the live demo on for others. Uploaded photos have their metadata removed and are never committed.
+The code is licensed under Apache-2.0 ([LICENSE](LICENSE)). The product photos come from DeepFashion In-shop and fall
+under the dataset's own terms (non-commercial research use), not this licence. The site in `docs/` holds only the 23
+photos of the five curated examples (`docs/saved/photos`), so the saved example runs open without the live server; all
+other photos stay in your local copy and only the live server shows them. Check the dataset's terms before you switch
+the live demo on for others. Uploaded photos have their metadata removed and are never committed.

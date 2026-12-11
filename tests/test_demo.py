@@ -1301,3 +1301,73 @@ def test_the_demo_writes_nothing_into_the_benchmark_checkout(tmp_path, monkeypat
             no_local_worker=True, worker_python="/nonexistent", no_gold=True, fake=True))
         assert demo.spend.ledger.path == tmp_path / "cache/spend.jsonl"
         assert demo.spend.project.path == AR.LEDGER and AR.LEDGER.resolve().is_relative_to(bench)
+
+
+@pytest.mark.skipif(not HAVE_STATIC, reason="demo page files absent")
+def test_export_static_saved_runs_are_example_runs_only(tmp_path, results_server):
+    """--saved writes the finished example runs and their example photos; never an upload, an unfinished run, a run on
+    another product or a test photo; a later export without --saved leaves saved/ as it is."""
+    import server as SV
+    img = tmp_path / "img"
+    img.mkdir()
+    shas = []
+    for i in range(3):
+        f = img / f"p{i}.jpg"
+        f.write_bytes(b"\xff\xd8photo%d" % i)
+        shas.append(hashlib.sha256(f.read_bytes()).hexdigest())
+    up = hashlib.sha256(b"upload").hexdigest()
+    photos = {s: dict(file=str(img / f"p{i}.jpg"), rel=f"x/p{i}.jpg", wh=(750, 1101), source="dev")
+              for i, s in enumerate(shas)}
+    prod = dict(id="WOMEN/Shorts/id_1/01", category="WOMEN/Shorts", noun="the shorts", family="f1",
+                photos=[dict(sha256=s, view="front", wh=[750, 1101]) for s in shas], suggestions=[], gold=[])
+    cat = types.SimpleNamespace(photos=photos, test_hashes=set(), products={prod["id"]: prod},
+                                listing=lambda: [dict(n=1, product_id=prod["id"], request="Show me the pocket.",
+                                                      scope="whole", hidden=[shas[2]], cover=shas[0])])
+    runs = tmp_path / "runs"
+    runs.mkdir()
+
+    def save(rid, **kw):
+        r = dict(id=rid, created="2026-12-10T18:51:01", status="done", best=["m"], best_is_correct=True,
+                 input=dict(source="dev", product_id=prod["id"], noun="the shorts", request="Show me the pocket.",
+                            scope="whole", photos=[dict(sha256=s, wh=[750, 1101]) for s in shas[:2]],
+                            hidden=[shas[2]]),
+                 contestants=dict(m=dict(display="Model M", host="colab", status="done", error="Traceback x")),
+                 reference=dict(kind="gold"), cost_usd=0)
+        for k, v in kw.items():
+            if k in ("source", "product_id", "photos"):
+                r["input"][k] = v
+            else:
+                r[k] = v
+        (runs / f"{rid}.json").write_text(json.dumps(r))
+
+    save("20261210-185101-aaaaaa")
+    save("20261210-185102-bbbbbb", status="running")
+    save("20261210-185103-cccccc", source="upload")
+    save("20261210-185104-dddddd", product_id="MEN/Other/id_2/01")
+    save("20261210-185105-eeeeee", photos=[dict(sha256=up, wh=[10, 10])])
+    out = tmp_path / "site"
+    files = SV.export_static(out, "", (cat, runs))
+    saved = sorted(f for f in files if f.startswith("saved/"))
+    assert saved == ["saved/index.json"] + [f"saved/photos/{s}.jpg" for s in sorted(shas)] + \
+        ["saved/run/20261210-185101-aaaaaa.json"]
+    idx = json.loads((out / "saved/index.json").read_text())
+    assert [r["id"] for r in idx["runs"]] == ["20261210-185101-aaaaaa"] and idx["runs"][0]["models"] == ["Model M"]
+    assert idx["products"][prod["id"]] == dict(id=prod["id"], category="WOMEN/Shorts", noun="the shorts",
+                                                photos=[dict(sha256=s, wh=[750, 1101]) for s in shas])
+    assert (out / f"saved/photos/{shas[1]}.jpg").read_bytes() == b"\xff\xd8photo1"
+    run = json.loads((out / "saved/run/20261210-185101-aaaaaa.json").read_text())
+    assert run["contestants"]["m"]["error"] == SV.COULD_NOT_RUN          # the visitor view, as GET /api/run sends it
+    for f in out.rglob("*"):
+        if f.is_file() and f.suffix == ".json":
+            text = f.read_text()
+            assert str(tmp_path) not in text and "/Users/" not in text and "/private/" not in text, f
+    # a test photo on the product leaves the run out
+    cat.test_hashes = {shas[2]}
+    assert not [f for f in SV.export_static(tmp_path / "site2", "", (cat, runs)) if f.startswith("saved/run/")]
+    cat.test_hashes = set()
+    # without --saved, saved/ stays; a stray file in saved/ stops a --saved export
+    SV.export_static(out, "")
+    assert (out / "saved/index.json").exists()
+    (out / "saved" / "notes.txt").write_text("x")
+    with pytest.raises(ValueError, match="other files"):
+        SV.export_static(out, "", (cat, runs))

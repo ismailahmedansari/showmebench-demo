@@ -1,7 +1,9 @@
 "use strict";
 // ShowMe-Bench demo page. Every piece of text from a model, a file or the server is set with textContent (never
 // innerHTML), so model output cannot inject markup. config.js (loaded first) sets window.SHOWME_API (the live
-// server's URL, "" for this page's own server) and window.SHOWME_STATIC (true on the static export).
+// server's URL, "" for this page's own server) and window.SHOWME_STATIC (true on the static export). A static export
+// made with --saved also holds saved/ (the example runs and their photos): while the live demo is offline, the page
+// still opens those from there.
 
 const $ = (q, el = document) => el.querySelector(q);
 const $$ = (q, el = document) => Array.from(el.querySelectorAll(q));
@@ -9,8 +11,10 @@ const SVGNS = "http://www.w3.org/2000/svg";
 const API_BASE = (typeof window.SHOWME_API === "string" ? window.SHOWME_API : "").replace(/\/+$/, "");
 const STATIC_SITE = window.SHOWME_STATIC === true;
 const OFFLINE_MSG = "The live demo is offline right now.";
+const SAVED_DIR = "saved/";
+const SAVED_LINE = "The live demo is offline right now. The saved runs still open.";
 const apiUrl = (path) => API_BASE + path;
-const photoUrl = (sha) => apiUrl(`/photo/${sha}`);
+const photoUrl = (sha) => (S.saved && S.saved.photos.has(sha) ? `${SAVED_DIR}photos/${sha}.jpg` : apiUrl(`/photo/${sha}`));
 const PALETTE = { qwen3vl8b: "#e11d48", qwen3vl4b: "#2563eb", migician: "#ea580c", internvl35_8b: "#9333ea",
   qwen2vl7b: "#a16207", claude_sonnet55: "#0891b2", claude_opus55: "#111827", fake_json: "#64748b",
   fake_native: "#6b7280" };
@@ -101,7 +105,43 @@ const nphotos = (k) => `${k} photo${k === 1 ? "" : "s"}`;
 
 const S = { status: null, live: null, loaded: false, fails: 0, examples: [], example: null, product: null, gallery: [],
   hidden: new Set(), uploads: [], picked: null, seen: new Set(), run: null, poll: null, estimate: null,
-  est_timer: null, muted: new Set() };
+  est_timer: null, muted: new Set(), saved: null, offlineLine: "", emptyTitle: "" };
+
+// ------------------------------------------------------------------------------------------- saved runs on the static site
+async function loadSaved() {          // never throws: with no saved/ the page only says the live demo is offline
+  if (!STATIC_SITE) return;
+  try {
+    const r = await fetch(`${SAVED_DIR}index.json`, { cache: "no-cache" });
+    if (!r.ok) return;
+    const j = await r.json();
+    const photos = new Set();
+    for (const p of Object.values(j.products || {})) for (const x of p.photos || []) photos.add(x.sha256);
+    if (Array.isArray(j.runs) && j.runs.length) S.saved = { runs: j.runs, examples: j.examples || [], products: j.products || {}, photos };
+  } catch (e) { /* no saved runs */ }
+}
+const fromSaved = () => !S.live && !!S.saved;
+async function getProduct(id) {
+  if (!fromSaved()) return api(`/api/product?id=${encodeURIComponent(id)}`);
+  const p = S.saved.products[id];
+  if (!p) throw new Error("This product is not in the saved runs.");
+  return p;
+}
+async function getRun(id) {
+  if (!fromSaved()) return api(`/api/run?id=${encodeURIComponent(id)}`);
+  let r;
+  try { r = await fetch(`${SAVED_DIR}run/${encodeURIComponent(id)}.json`); } catch (e) { r = null; }
+  if (!r || !r.ok) throw new Error("This saved run could not be loaded.");
+  return r.json();
+}
+async function getRuns() {
+  if (fromSaved()) return S.saved.runs;
+  const ids = mine();
+  return (await api(`/api/runs${ids.length ? `?mine=${encodeURIComponent(ids.join(","))}` : ""}`)).runs;
+}
+function showTab(tab) {
+  $$(".seg button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
+  $$(".panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== tab));
+}
 
 // ------------------------------------------------------------------------------------------- own runs (public Saved)
 const MINE_KEY = "showme-own-runs";
@@ -117,15 +157,28 @@ function rememberRun(id) {
 // ------------------------------------------------------------------------------------------- live or offline
 function setLive(on) {
   if (S.live === on) return;
+  const was = S.live;
   S.live = on;
-  document.body.classList.toggle("offline", !on);
+  const saved = !on && !!S.saved;       // offline, but the static site holds saved runs: show those
+  document.body.classList.toggle("offline", !on && !saved);
+  document.body.classList.toggle("saved-only", saved);
   $("#offline").classList.toggle("hidden", on);
+  $("#offline").textContent = saved ? SAVED_LINE : S.offlineLine;
+  $("#request").readOnly = saved;
+  $("#empty h1").textContent = saved ? "Pick a saved run" : S.emptyTitle;
   if (!on) {
     clearTimeout(S.poll);
     $("#status-pop").classList.add("hidden");
+    if (saved) {
+      S.examples = S.saved.examples;
+      showTab("runs");
+      loadRuns().catch(() => {});
+    }
   } else if (!S.loaded) {
     S.loaded = true;
     loadExamples().then(loadRuns).catch(() => { S.loaded = false; });
+  } else if (was === false) {
+    loadRuns().catch(() => {});
   }
 }
 
@@ -218,7 +271,7 @@ async function selectExample(x) {
   renderExamples();
 }
 async function selectProduct(id, keep) {
-  const p = await api(`/api/product?id=${encodeURIComponent(id)}`);
+  const p = await getProduct(id);
   S.product = p;
   S.example = null;
   S.gallery = p.photos.map((x) => ({ sha256: x.sha256, wh: x.wh }));
@@ -245,7 +298,7 @@ function gallerySub() {        // how many photos, and why any are hidden (from 
     : `${nphotos(S.gallery.length)} · metadata removed`;
   if (!k) return base;
   const same = ex && ex.hidden.length === k && ex.hidden.every((x) => S.hidden.has(x));
-  if (same && ex.target) return `${base} · ${k} hidden (they show the ${ex.target}); unhide them and run again`;
+  if (same && ex.target) return `${base} · ${k} hidden (they show the ${ex.target})${S.live ? "; unhide them and run again" : ""}`;
   return `${base} · ${k} hidden`;
 }
 
@@ -494,21 +547,21 @@ function renderIntro() {
 
 // ------------------------------------------------------------------------------------------- saved runs
 async function loadRuns() {
-  const ids = mine();
-  const r = await api(`/api/runs${ids.length ? `?mine=${encodeURIComponent(ids.join(","))}` : ""}`);
+  const runs = await getRuns();
   const ul = $("#run-list");
-  ul.replaceChildren(...r.runs.map((x) => h("li", { tabindex: "0", role: "button", onclick: () => openRun(x.id),
+  ul.replaceChildren(...runs.map((x) => h("li", { tabindex: "0", role: "button", onclick: () => openRun(x.id),
     onkeydown: (e) => { if (e.key === "Enter") openRun(x.id); } },
   photo(x.cover),
   h("div", {}, h("div", { class: "t", text: x.request }),
-    h("div", { class: "s", text: x.status === "running" ? "Running…" : x.best.length && x.best_is_correct ? `Best: ${x.best.join(", ")}` : "No model right" })),
+    h("div", { class: "s", text: [x.status === "running" ? "Running…" : x.best.length && x.best_is_correct ? `Best: ${x.best.join(", ")}` : "No model right",
+      x.models ? `${x.models.length} model${x.models.length === 1 ? "" : "s"}` : null].filter(Boolean).join(" · ") })),
   h("span"))));
-  if (!r.runs.length) ul.append(h("li", { class: "empty-row", text: "Runs you make appear here." }));
+  if (!runs.length) ul.append(h("li", { class: "empty-row", text: "Runs you make appear here." }));
 }
 async function openRun(id) {
   clearTimeout(S.poll);
   let r;
-  try { r = await api(`/api/run?id=${encodeURIComponent(id)}`); } catch (e) { showError(e.message); return; }
+  try { r = await getRun(id); } catch (e) { showError(e.message); return; }
   const inp = r.input;
   if (inp.product_id) await selectProduct(inp.product_id, { hidden: inp.hidden || [], noun: inp.noun });
   else useUploads({ photos: inp.photos.concat((inp.hidden || []).map((sha) => ({ sha256: sha, wh: [1, 1] }))), hidden: inp.hidden || [], noun: inp.noun });
@@ -532,9 +585,8 @@ function init() {
   $("#about .close").append(icon("x"));
   renderIntro();
   $$(".seg button").forEach((b) => b.addEventListener("click", () => {
-    $$(".seg button").forEach((x) => x.classList.toggle("on", x === b));
-    $$(".panel").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== b.dataset.tab));
-    if (b.dataset.tab === "runs" && S.live) loadRuns().catch(() => {});
+    showTab(b.dataset.tab);
+    if (b.dataset.tab === "runs" && (S.live || S.saved)) loadRuns().catch(() => {});
   }));
   for (const id of ["#noun", "#request", "#scope"]) $(id).addEventListener("input", scheduleEstimate);
   $("#critic").addEventListener("change", scheduleEstimate);
@@ -574,7 +626,9 @@ function init() {
       refreshStatus();
     } catch (e) { $("#colab-msg").textContent = e.message; }
   });
-  refreshStatus();
+  S.offlineLine = $("#offline").textContent;
+  S.emptyTitle = $("#empty h1").textContent;
+  loadSaved().then(refreshStatus);
   if (!STATIC_SITE || API_BASE) setInterval(refreshStatus, 5000);
 }
 document.addEventListener("DOMContentLoaded", init);
