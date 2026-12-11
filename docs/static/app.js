@@ -167,11 +167,20 @@ async function refreshStatus() {
   renderModels();
 }
 
+const DEFAULT_ON = new Set(["qwen3vl8b", "claude_opus55", "claude_sonnet55"]);
 function renderModels() {
   const list = $("#model-list");
   const avail = S.status.models.filter((m) => m.available);
   if (!S.picked) S.picked = new Set();
-  for (const m of avail) if (!S.seen.has(m.key)) { S.seen.add(m.key); S.picked.add(m.key); }   // new models start on
+  // Start with the fast set only: one open model kept loaded on the GPU plus the two Claude models. On a GPU that holds
+  // one 8B model at a time, every other open model in a run swaps it out (about a minute each), so the rest start off;
+  // anyone can still add them. With no GPU worker the first available open model (the Mac's) starts on instead.
+  const openAvail = avail.filter((m) => m.host !== "api" && m.host !== "fake");
+  const fallback = openAvail.some((m) => DEFAULT_ON.has(m.key)) ? null : (openAvail[0] || {}).key;
+  for (const m of avail) if (!S.seen.has(m.key)) {
+    S.seen.add(m.key);
+    if (DEFAULT_ON.has(m.key) || m.key === fallback || m.host === "fake") S.picked.add(m.key);
+  }
   const offline = S.status.models.filter((m) => !m.available && m.host !== "fake").length;
   list.replaceChildren(...avail.map((m) => h("button", { type: "button", class: "pill",
     "aria-pressed": S.picked.has(m.key) ? "true" : "false", title: `${m.display} · ${WHERE[m.host] || ""}`,
